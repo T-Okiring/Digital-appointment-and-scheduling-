@@ -1,0 +1,237 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String    @id @default(cuid())
+  sessionToken String    @unique
+  userId       String
+  expires      DateTime
+  role         UserRole? @default(USER)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  DOCTOR
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  firstName     String
+  lastName      String
+  phone         String
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  role          UserRole  @default(USER)
+  password      String?
+  status        Boolean   @default(true)
+  accounts      Account[]
+  sessions      Session[]
+  isVerfied     Boolean   @default(false)
+  token         Int?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Doctor specific fields
+  doctorProfile      DoctorProfile?
+  doctorAppointments Appointment[]  @relation("DoctorAppointments")
+  doctorBookings     Booking[]      @relation("DoctorBookings")
+
+  // Patient specific fields
+  patientAppointments Appointment[]   @relation("PatientAppointments")
+  patientBookings     Booking[]       @relation("PatientBookings")
+  medicalRecords      MedicalRecord[]
+  prescriptions       Prescription[]
+}
+
+model DoctorProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialization  String
+  qualification   String
+  experience      Int // years of experience
+  licenseNumber   String   @unique
+  bio             String?  @db.Text
+  consultationFee Decimal  @db.Decimal(10, 2)
+  availableFrom   String // e.g., "09:00"
+  availableTo     String // e.g., "17:00"
+  workingDays     String[] // e.g., ["Monday", "Tuesday", "Wednesday"]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model Service {
+  id           String        @id @default(cuid())
+  name         String
+  slug         String        @unique
+  description  String?       @db.Text
+  price        Decimal       @db.Decimal(10, 2)
+  duration     Int // duration in minutes
+  imageUrl     String?
+  isActive     Boolean       @default(true)
+  categoryId   String?
+  category     Category?     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  bookings     Booking[]
+  appointments Appointment[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+enum BookingStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  RESCHEDULED
+}
+
+model Booking {
+  id              String        @id @default(cuid())
+  patientId       String
+  patient         User          @relation("PatientBookings", fields: [patientId], references: [id], onDelete: Cascade)
+  doctorId        String? // Optional: patient can request specific doctor or any available
+  doctor          User?         @relation("DoctorBookings", fields: [doctorId], references: [id], onDelete: SetNull)
+  serviceId       String
+  service         Service       @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  preferredDate   DateTime // Patient's preferred date
+  preferredTime   String? // e.g., "10:00" or "morning", "afternoon"
+  alternativeDate DateTime? // Patient's alternative date
+  alternativeTime String?
+  status          BookingStatus @default(PENDING)
+  reason          String?       @db.Text
+  symptoms        String?       @db.Text
+  notes           String?       @db.Text
+  rejectionReason String?       @db.Text
+  appointment     Appointment? // Once approved, creates an appointment
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([patientId])
+  @@index([doctorId])
+  @@index([status])
+  @@index([preferredDate])
+}
+
+model Appointment {
+  id              String            @id @default(cuid())
+  bookingId       String?           @unique // Link to original booking if created from booking
+  booking         Booking?          @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  patientId       String
+  patient         User              @relation("PatientAppointments", fields: [patientId], references: [id], onDelete: Cascade)
+  doctorId        String
+  doctor          User              @relation("DoctorAppointments", fields: [doctorId], references: [id], onDelete: Cascade)
+  serviceId       String?
+  service         Service?          @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  appointmentDate DateTime // Confirmed date
+  appointmentTime String // Confirmed time e.g., "10:00"
+  duration        Int               @default(30) // duration in minutes
+  status          AppointmentStatus @default(SCHEDULED)
+  reason          String?           @db.Text
+  notes           String?           @db.Text
+  symptoms        String?           @db.Text
+  diagnosis       String?           @db.Text
+  adminNotes      String?           @db.Text // Internal notes by staff
+  checkInTime     DateTime? // When patient checked in
+  checkOutTime    DateTime? // When appointment ended
+  prescription    Prescription?
+  medicalRecord   MedicalRecord?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([patientId])
+  @@index([doctorId])
+  @@index([appointmentDate])
+  @@index([status])
+}
+
+model MedicalRecord {
+  id              String      @id @default(cuid())
+  patientId       String
+  patient         User        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  appointmentId   String      @unique
+  appointment     Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  bloodPressure   String?
+  temperature     String?
+  weight          String?
+  height          String?
+  bloodGroup      String?
+  allergies       String[]
+  chronicDiseases String[]
+  diagnosis       String      @db.Text
+  symptoms        String      @db.Text
+  treatment       String      @db.Text
+  notes           String?     @db.Text
+  attachments     String[] // URLs to files
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([patientId])
+}
+
+model Prescription {
+  id            String      @id @default(cuid())
+  appointmentId String      @unique
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  patientId     String
+  patient       User        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  medications   Json // Array of {name, dosage, frequency, duration, instructions}
+  instructions  String?     @db.Text
+  validUntil    DateTime
+  isDispensed   Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([patientId])
+}
+
+model Category {
+  id          String    @id @default(cuid())
+  title       String
+  slug        String    @unique
+  imageUrl    String?
+  description String?
+  services    Service[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime? @updatedAt
+}
